@@ -239,7 +239,7 @@ export const Footer: React.FC<FooterProps> = ({
                 <p>
                   {lang === 'ta'
                     ? 'மெனு செயல்திறன் மற்றும் பகுப்பாய்வு நிகழ்வுகளுக்கு உங்கள் அனுமதியைத் தேர்ந்தெடுக்கலாம்.'
-                    : 'Choose whether to allow optional non-PII analytics tracking (Essential PWA & cart storage stays active).'}
+                    : 'Choose whether to allow optional non-PII analytics tracking (Essential PWA storage stays active).'}
                 </p>
                 <label className="flex items-center gap-2 font-medium">
                   <input

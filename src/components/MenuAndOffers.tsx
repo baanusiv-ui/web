@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Plus, Search, Share2, Tag, X } from 'lucide-react';
+import { Search, Share2, Tag, X } from 'lucide-react';
 import type { CouponOffer, Lang, MenuItem } from '../types';
 import { KolamCornerAccent, KolamDivider, KolamPattern } from './KolamPattern';
 import { OfficialLogo } from './OfficialLogo';
@@ -11,8 +11,6 @@ interface MenuAndOffersProps {
   offers: CouponOffer[];
   posStatus: string;
   lastUpdatedAt: string;
-  onAddToCart: (item: MenuItem, variantId?: string, addOnIds?: string[], notes?: string) => void;
-  onApplyCouponToCart: (code: string) => void;
 }
 
 export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
@@ -21,17 +19,11 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
   offers,
   posStatus,
   lastUpdatedAt,
-  onAddToCart,
-  onApplyCouponToCart,
 }) => {
   const [category, setCategory] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
-  const [selectedVariant, setSelectedVariant] = useState<string | undefined>(undefined);
-  const [selectedAddOns, setSelectedAddOns] = useState<string[]>([]);
-  const [itemNotes, setItemNotes] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [justAddedId, setJustAddedId] = useState<string | null>(null);
 
   const categories = [
     { id: 'all', ta: 'அனைத்தும்', en: 'All' },
@@ -44,6 +36,7 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
   const filteredMenu = useMemo(() => {
     const q = search.trim().toLowerCase();
     return menu.filter((item) => {
+      if (!item.isAvailable) return false;
       if (category !== 'all' && item.category !== category) return false;
       if (!q) return true;
       return (
@@ -55,31 +48,7 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
     });
   }, [menu, category, search]);
 
-  const openProductDetail = (item: MenuItem) => {
-    setSelectedItem(item);
-    setSelectedVariant(item.variants[0]?.id);
-    setSelectedAddOns([]);
-    setItemNotes('');
-  };
-
-  const quickAdd = (item: MenuItem) => {
-    if (!item.isAvailable) return;
-    if (item.variants.length > 0 || item.addOns.length > 0) {
-      openProductDetail(item);
-      return;
-    }
-    onAddToCart(item, undefined, [], '');
-    setJustAddedId(item.id);
-    setTimeout(() => setJustAddedId(null), 1200);
-  };
-
-  const confirmModalAdd = () => {
-    if (!selectedItem || !selectedItem.isAvailable) return;
-    onAddToCart(selectedItem, selectedVariant, selectedAddOns, itemNotes);
-    setJustAddedId(selectedItem.id);
-    setSelectedItem(null);
-    setTimeout(() => setJustAddedId(null), 1200);
-  };
+  const openProductDetail = (item: MenuItem) => setSelectedItem(item);
 
   const handleShareOffer = async (offer: CouponOffer) => {
     const text =
@@ -119,7 +88,7 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
                     : 'Synced with live Paanagam POS'
                   : lang === 'ta'
                     ? 'ஆரம்பத் திறப்பு மெனு பட்டியல் · இறுதி விலை POS-இல் சரிபார்க்கப்படும்'
-                    : 'Indicative launch catalog · Final prices & stock revalidated at checkout'}
+                    : 'Indicative launch catalog · Prices and stock subject to café availability'}
                 {' · '}
                 <span className="font-mono tabular-nums">
                   {new Date(lastUpdatedAt).toLocaleTimeString(lang === 'ta' ? 'ta-IN' : 'en-IN', {
@@ -231,32 +200,7 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
                       <span className="font-mono text-base font-bold text-[#302019] tabular-nums">
                         ₹{item.priceInr}
                       </span>
-                      <button
-                        type="button"
-                        disabled={!item.isAvailable}
-                        onClick={() => quickAdd(item)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#C3440C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#792509] disabled:bg-[#302019]/25 disabled:text-[#302019]/50 transition-colors min-h-[38px]"
-                      >
-                        {justAddedId === item.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>{lang === 'ta' ? 'சேர்க்கப்பட்டது' : 'Added'}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>
-                              {item.isAvailable
-                                ? lang === 'ta'
-                                  ? 'சேர்க்க'
-                                  : 'Add'
-                                : lang === 'ta'
-                                  ? 'இல்லை'
-                                  : 'Unavailable'}
-                            </span>
-                          </>
-                        )}
-                      </button>
+                      <button type="button" onClick={() => openProductDetail(item)} className="text-xs font-semibold text-[#792509]">{lang === 'ta' ? 'விவரம்' : 'Details'}</button>
                     </div>
                   </div>
                 </article>
@@ -297,98 +241,9 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
                 </p>
               </div>
 
-              {selectedItem.variants.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-[#792509]">
-                    {lang === 'ta' ? 'அளவு / வகை' : 'Choose Variant'}
-                  </p>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {selectedItem.variants.map((v) => (
-                      <label
-                        key={v.id}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs cursor-pointer ${
-                          selectedVariant === v.id
-                            ? 'border-[#C3440C] bg-[#FDF2DE]'
-                            : 'border-[#792509]/15 bg-white'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="variant"
-                            checked={selectedVariant === v.id}
-                            onChange={() => setSelectedVariant(v.id)}
-                            className="accent-[#C3440C]"
-                          />
-                          {lang === 'ta' ? v.labelTa : v.labelEn}
-                        </span>
-                        <span className="font-mono tabular-nums">
-                          {v.priceDeltaInr > 0 ? `+₹${v.priceDeltaInr}` : 'Base'}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedItem.addOns.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-[#792509]">
-                    {lang === 'ta' ? 'கூடுதல் விருப்பங்கள்' : 'Add-ons'}
-                  </p>
-                  {selectedItem.addOns.map((ad) => {
-                    const checked = selectedAddOns.includes(ad.id);
-                    return (
-                      <label
-                        key={ad.id}
-                        className="flex items-center justify-between rounded-lg border border-[#792509]/15 bg-white px-3 py-2 text-xs cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setSelectedAddOns((prev) =>
-                                checked ? prev.filter((x) => x !== ad.id) : [...prev, ad.id],
-                              )
-                            }
-                            className="accent-[#C3440C]"
-                          />
-                          {lang === 'ta' ? ad.labelTa : ad.labelEn}
-                        </span>
-                        <span className="font-mono tabular-nums">
-                          {ad.priceInr > 0 ? `+₹${ad.priceInr}` : 'Free'}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div>
-                <input
-                  type="text"
-                  value={itemNotes}
-                  onChange={(e) => setItemNotes(e.target.value)}
-                  placeholder={lang === 'ta' ? 'சிறப்பு குறிப்பு (விருப்பம்)' : 'Item note (optional)'}
-                  className="w-full rounded-lg border border-[#792509]/20 bg-white px-3 py-2 text-xs"
-                />
-              </div>
-
-              <button
-                type="button"
-                disabled={!selectedItem.isAvailable}
-                onClick={confirmModalAdd}
-                className="w-full rounded-xl bg-[#C3440C] py-3 text-sm font-semibold text-white hover:bg-[#792509] disabled:opacity-50"
-              >
-                {selectedItem.isAvailable
-                  ? lang === 'ta'
-                    ? 'ஆர்டர் கூடையில் சேர்க்கவும்'
-                    : 'Add to Takeaway Order'
-                  : lang === 'ta'
-                    ? 'தற்போது இல்லை'
-                    : 'Sold Out'}
-              </button>
+              <p className="font-bold">₹{selectedItem.priceInr}</p>
+              {selectedItem.variants.map(v => <p key={v.id}>{lang === 'ta' ? v.labelTa : v.labelEn} — ₹{selectedItem.priceInr + v.priceDeltaInr}</p>)}
+              {selectedItem.addOns.map(ad => <p key={ad.id}>{lang === 'ta' ? ad.labelTa : ad.labelEn} — +₹{ad.priceInr}</p>)}
             </div>
           </div>
         </div>
@@ -451,13 +306,14 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
                     </span>
                   </div>
 
+                  <p className="text-xs">{lang === 'ta' ? 'கடையில் இந்தக் குறியீடு அல்லது QR-ஐக் காட்டவும்.' : 'Show this code or QR at the café counter'}</p>
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => onApplyCouponToCart(offer.code)}
+                      onClick={async () => { await navigator.clipboard.writeText(offer.code); setCopiedCode(offer.code); }}
                       className="flex-1 rounded-lg bg-[#C3440C] py-2 text-xs font-semibold text-white hover:bg-[#792509] transition-colors"
                     >
-                      {lang === 'ta' ? 'கூடையில் பயன்படுத்து' : 'Apply to Order'}
+                      {lang === 'ta' ? 'குறியீட்டை நகலெடு' : 'Copy Code'}
                     </button>
                     <button
                       type="button"

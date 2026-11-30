@@ -69,6 +69,17 @@ export function getSanitizedPosConfig() {
   };
 }
 
+export function derivePosInStock(raw: Record<string, unknown>, stockField: string): boolean {
+  return ![stockField, 'isAvailable', 'is_available', 'inStock', 'in_stock', 'available', 'stockQuantity', 'stock_quantity', 'inventoryCount', 'stock'].some(key => {
+    const v = raw[key];
+    if (v === false || (typeof v === 'number' && v <= 0)) return true;
+    if (typeof v !== 'string') return false;
+    const value = v.trim().toLowerCase();
+    return ['false', 'no', 'out_of_stock', 'sold out', 'unavailable'].includes(value) ||
+      (value !== '' && Number.isFinite(Number(value)) && Number(value) <= 0);
+  });
+}
+
 export function sanitizePublicPosItem(raw: Record<string, unknown>) {
   const settings = getSiteSettingsFromDb();
   const mapping = settings.posProductMapping || {
@@ -88,7 +99,6 @@ export function sanitizePublicPosItem(raw: Record<string, unknown>) {
   const mappedName = clean[mapping.nameField];
   const mappedPrice = clean[mapping.priceField];
   const mappedCategory = clean[mapping.categoryField];
-  const mappedStock = clean[mapping.stockField];
 
   return {
     posProductId: String(clean.posProductId || clean.id || ''),
@@ -101,10 +111,7 @@ export function sanitizePublicPosItem(raw: Record<string, unknown>) {
     imageUrl: String(
       clean.imageUrl || clean.image_url || '/src/assets/images/hero_filter_coffee_1795685332466.jpg',
     ),
-    isAvailable:
-      mappedStock === false || mappedStock === 0 || clean.isAvailable === false || clean.is_available === 0
-        ? 0
-        : 1,
+    isAvailable: derivePosInStock(raw, mapping.stockField) ? 1 : 0,
     isPublished: clean.isPublished === false || clean.is_published === 0 ? 0 : 1,
     dietaryInfo: String(clean.dietaryInfo || clean.dietary_info || ''),
   };
@@ -190,7 +197,7 @@ export async function testPosConnection(actor: string) {
   };
 }
 
-export async function syncPosMenu(actor: string) {
+export async function syncPosMenu(actor: string, opts: { audit?: boolean } = {}) {
   const cfg = getPosConfig();
   const settings = getSiteSettingsFromDb();
   const now = new Date().toISOString();
@@ -198,7 +205,7 @@ export async function syncPosMenu(actor: string) {
   if (!settings.posSyncMenu) {
     return {
       mode: 'sync_paused',
-      syncedCount: 0,
+      syncedCount: 0, hiddenCount: 0,
       lastSyncedAt: now,
       note: 'Menu synchronization is disabled in Settings → POS Integration.',
     };
@@ -209,7 +216,7 @@ export async function syncPosMenu(actor: string) {
     const localCount = (db.prepare(`SELECT COUNT(*) as c FROM menu_items`).get() as { c: number }).c;
     return {
       mode: 'local_sqlite',
-      syncedCount: localCount,
+      syncedCount: localCount, hiddenCount: 0,
       lastSyncedAt: now,
       note: 'Local SQLite catalog verified. Configure external POS URL to pull remote updates.',
     };
@@ -219,25 +226,31 @@ export async function syncPosMenu(actor: string) {
   const timer = setTimeout(() => controller.abort(), 7000);
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (cfg.apiKey) headers['Authorization'] = `Bearer ${cfg.apiKey}`;
+  let payload: { items?: Record<string, unknown>[] } | Record<string, unknown>[];
+  try {
   const res = await fetch(cfg.restApiUrl, { method: 'GET', headers, signal: controller.signal });
-  clearTimeout(timer);
-
   if (!res.ok) {
     throw new Error(`POS sync failed with HTTP ${res.status}`);
   }
 
-  const payload = (await res.json()) as { items?: Record<string, unknown>[] } | Record<string, unknown>[];
+  payload = await res.json();
+  } finally { clearTimeout(timer); }
   const rawList = Array.isArray(payload) ? payload : payload.items || [];
   let count = 0;
+  let hiddenCount = 0;
+  const seen = new Set<string>();
+  db.transaction(() => {
 
   for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue;
     const clean = sanitizePublicPosItem(raw);
-    if (!clean.posProductId || clean.priceInr <= 0) continue;
+    if (!clean.posProductId || !Number.isFinite(clean.priceInr) || clean.priceInr <= 0) continue;
+    seen.add(clean.posProductId);
 
     const existing = db
-      .prepare(`SELECT id, price_inr, image_url, is_available FROM menu_items WHERE pos_product_id = ?`)
+      .prepare(`SELECT id, price_inr, image_url, is_available, is_published FROM menu_items WHERE pos_product_id = ?`)
       .get(clean.posProductId) as
-      | { id: string; price_inr: number; image_url: string; is_available: number }
+      | { id: string; price_inr: number; image_url: string; is_available: number; is_published: number }
       | undefined;
 
     if (existing) {
@@ -255,8 +268,8 @@ export async function syncPosMenu(actor: string) {
         clean.descriptionTa,
         clean.descriptionEn,
         settings.posSyncImages ? clean.imageUrl : existing.image_url,
-        settings.posSyncStock ? clean.isAvailable : existing.is_available,
-        clean.isPublished,
+        clean.isAvailable,
+        clean.isPublished === 0 ? 0 : existing.is_published,
         clean.dietaryInfo,
         now,
         clean.posProductId,
@@ -289,101 +302,34 @@ export async function syncPosMenu(actor: string) {
   db.prepare(
     `UPDATE integrations SET status = 'connected', last_synced_at = ?, last_error = NULL WHERE id = 'paanagam_pos'`,
   ).run(now);
-  recordAudit(actor, 'POS_MENU_SYNC', 'paanagam_pos', `Synchronized ${count} public menu items`);
-  return { mode: 'external_pos', syncedCount: count, lastSyncedAt: now };
+  if (seen.size) {
+    const rows = db.prepare("SELECT id, pos_product_id FROM menu_items WHERE is_available = 1 AND pos_product_id IS NOT NULL AND pos_product_id <> ''").all() as { id: string; pos_product_id: string }[];
+    const hide = db.prepare('UPDATE menu_items SET is_available = 0, updated_at = ? WHERE id = ?');
+    for (const row of rows) if (!seen.has(row.pos_product_id)) hiddenCount += hide.run(now, row.id).changes;
+  }
+  })();
+  if (opts.audit !== false) recordAudit(actor, 'POS_MENU_SYNC', 'paanagam_pos', `Synchronized ${count} public menu items`);
+  return { mode: 'external_pos', syncedCount: count, hiddenCount, lastSyncedAt: now };
 }
 
-export async function submitOrderToPos(order: {
-  orderRef: string;
-  idempotencyKey: string;
-  customerName: string;
-  customerPhone: string;
-  pickupTime: string;
-  items: unknown[];
-  totalInr: number;
-}): Promise<{ posSyncStatus: string; note?: string }> {
-  const cfg = getPosConfig();
-  const settings = getSiteSettingsFromDb();
-
-  if (!cfg.restApiUrl || !isSafeExternalUrl(cfg.restApiUrl)) {
-    return { posSyncStatus: 'local_pos_saved' };
-  }
-
-  try {
-    const orderUrl = cfg.restApiUrl.replace(/\/menu\/?$/, '/orders');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'Idempotency-Key': order.idempotencyKey,
-    };
-    if (cfg.apiKey) headers['Authorization'] = `Bearer ${cfg.apiKey}`;
-    const res = await fetch(orderUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ ...order, outletId: settings.posOutletId || 'valayapatty-01' }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (res.ok) {
-      return { posSyncStatus: 'synced_to_paanagam_pos' };
-    }
-    return {
-      posSyncStatus: 'pending_external_sync',
-      note: `External POS returned HTTP ${res.status}; retained safely in local POS queue.`,
-    };
-  } catch (err) {
-    return {
-      posSyncStatus: 'pending_external_sync',
-      note: err instanceof Error ? err.message : 'External POS unreachable; retained in local POS.',
-    };
-  }
-}
-
-export async function recoverFailedPosOrders(actor: string): Promise<{
-  attempted: number;
-  synced: number;
-  stillPending: number;
-}> {
-  const pending = db
-    .prepare(
-      `SELECT id, order_ref, idempotency_key, customer_name, customer_phone, pickup_time, items_json, total_inr
-       FROM orders WHERE pos_sync_status IN ('pending_external_sync', 'failed') LIMIT 25`,
-    )
-    .all() as Array<Record<string, unknown>>;
-
-  let synced = 0;
-  let stillPending = 0;
-  const now = new Date().toISOString();
-
-  for (const row of pending) {
-    const res = await submitOrderToPos({
-      orderRef: String(row.order_ref),
-      idempotencyKey: String(row.idempotency_key),
-      customerName: String(row.customer_name),
-      customerPhone: String(row.customer_phone),
-      pickupTime: String(row.pickup_time),
-      items: JSON.parse(String(row.items_json || '[]')),
-      totalInr: Number(row.total_inr),
-    });
-    db.prepare(`UPDATE orders SET pos_sync_status = ?, updated_at = ? WHERE id = ?`).run(
-      res.posSyncStatus,
-      now,
-      row.id,
-    );
-    if (res.posSyncStatus === 'synced_to_paanagam_pos' || res.posSyncStatus === 'local_pos_saved') {
-      synced += 1;
-    } else {
-      stillPending += 1;
-    }
-  }
-
-  recordAudit(
-    actor,
-    'POS_FAILED_ORDERS_RECOVERY',
-    'orders',
-    `Retried ${pending.length} pending orders (synced: ${synced}, pending: ${stillPending})`,
-  );
-  return { attempted: pending.length, synced, stillPending };
+let autoSyncStarted = false;
+export function startPosAutoSync() {
+  if (autoSyncStarted) return;
+  autoSyncStarted = true;
+  const schedule = () => {
+    const interval = Number(getPosConfig().autoSyncIntervalMinutes);
+    const timer = setTimeout(async () => {
+      try {
+        if (getPosConfig().restApiUrl && getSiteSettingsFromDb().posSyncMenu) {
+          await syncPosMenu('system', { audit: false });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('POS automatic sync failed:', message);
+        db.prepare("UPDATE integrations SET last_error = ? WHERE id = 'paanagam_pos'").run(message);
+      } finally { schedule(); }
+    }, Math.max(1, Number.isFinite(interval) ? interval : 15) * 60000);
+    timer.unref();
+  };
+  schedule();
 }

@@ -5,7 +5,6 @@ import {
   MapPin,
   Menu as MenuIcon,
   MessageSquare,
-  ShoppingBag,
   Tag,
   UtensilsCrossed,
   X,
@@ -16,8 +15,6 @@ import { OfficialLogo } from './OfficialLogo';
 interface NavbarProps {
   lang: Lang;
   onToggleLang: () => void;
-  cartCount: number;
-  onOpenCart: () => void;
   onOpenChat: () => void;
   onNavigateSection: (sectionId: string) => void;
   onOpenAdmin: () => void;
@@ -28,8 +25,6 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   lang,
   onToggleLang,
-  cartCount,
-  onOpenCart,
   onOpenChat,
   onNavigateSection,
   showMobileBottomNav = true,
@@ -117,7 +112,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </nav>
 
-          {/* Zone 3: Language Toggle + Primary Order Action */}
+          {/* Zone 3: Language Toggle */}
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
@@ -128,17 +123,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               {lang === 'ta' ? 'தமிழ் / EN' : 'EN / தமிழ்'}
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenCart}
-              className="hidden sm:inline-flex items-center gap-2 rounded-lg bg-[#C3440C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#792509] transition-colors whitespace-nowrap shrink-0 min-h-[36px] tabular-nums"
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>
-                {lang === 'ta' ? 'ஆர்டர்' : 'Order'}
-                {cartCount > 0 ? ` (${cartCount})` : ''}
-              </span>
-            </button>
 
             <button
               type="button"
@@ -172,7 +156,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {showMobileBottomNav && (
         <nav
           aria-label="Mobile Bottom Navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 border-t border-[#792509]/20 bg-[#FFF8EB]/95 backdrop-blur-md grid grid-cols-5 items-center"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 border-t border-[#792509]/20 bg-[#FFF8EB]/95 backdrop-blur-md grid grid-cols-4 items-center"
         >
           <button
             type="button"
@@ -207,17 +191,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenCart}
-            className="relative flex flex-col items-center justify-center min-h-[44px] text-[#C3440C]"
-          >
-            <ShoppingBag className="w-5 h-5" />
-            <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap tabular-nums">
-              {lang === 'ta' ? 'ஆர்டர்' : 'Order'}
-              {cartCount > 0 ? ` (${cartCount})` : ''}
-            </span>
-          </button>
 
           <button
             type="button"

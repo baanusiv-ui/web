@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { createApp } from '../server.ts';
 import { signSessionToken } from '../server/auth.ts';
+import { derivePosInStock } from '../server/posAdapter.ts';
 import { db } from '../server/db.ts';
 
 async function runTests() {
@@ -73,7 +74,6 @@ async function runTests() {
     .prepare(`SELECT status, config_json, missing_permissions_json, last_tested_at, last_error FROM integrations WHERE id = 'meta_webhook'`)
     .get() as Record<string, unknown>;
 
-  const createdOrderIds: string[] = [];
   const createdReviewIds: string[] = [];
   const testWamids: string[] = [];
   const testPhones = new Set<string>();
@@ -114,68 +114,14 @@ async function runTests() {
     assert.ok(boot.offers.some((o) => o.code === 'PAANAGAM27'), 'Opening coupon PAANAGAM27 should be active');
     console.log('✓ 3. Public bootstrap, Tamil UTF-8, & secret stripping verified.');
 
-    // Coupon validation check
-    const coupRes = await fetch(`${base}/api/coupons/validate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: 'PAANAGAM27', subtotalInr: 100, categories: ['coffee'] }),
-    });
-    const coup = (await coupRes.json()) as { valid: boolean; discountInr: number };
-    assert.equal(coup.valid, true);
-    assert.equal(coup.discountInr, 20);
-
-    // Direct on-site order + idempotency + server price enforcement
-    const firstItem = boot.menu.find((m) => m.isAvailable)!;
-    const idempKey = `test-order-${Date.now()}`;
-    const ordPayload = {
-      idempotencyKey: idempKey,
-      customerName: 'Test Guest',
-      customerPhone: '+91 9876543210',
-      pickupTime: 'In 20 mins',
-      whatsappConsent: true,
-      language: 'ta',
-      items: [{ productId: firstItem.id, quantity: 2 }],
-    };
-
-    const ord1Res = await fetch(`${base}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(ordPayload),
-    });
-    assert.equal(ord1Res.status, 201);
-    const ord1 = (await ord1Res.json()) as {
-      duplicatePrevented: boolean;
-      order: { id: string; orderRef: string; totalInr: number; whatsappNotificationStatus: string };
-    };
-    assert.equal(ord1.duplicatePrevented, false);
-    assert.equal(ord1.order.totalInr, firstItem.priceInr * 2);
-    createdOrderIds.push(ord1.order.id);
-
-    const ord2Res = await fetch(`${base}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(ordPayload),
-    });
-    assert.equal(ord2Res.status, 200);
-    const ord2 = (await ord2Res.json()) as { duplicatePrevented: boolean; order: { id: string } };
-    assert.equal(ord2.duplicatePrevented, true);
-    assert.equal(ord2.order.id, ord1.order.id);
-
-    const trackRes = await fetch(`${base}/api/orders/${ord1.order.orderRef}?phoneLast4=3210`);
-    assert.equal(trackRes.status, 200);
-    const badTrackRes = await fetch(`${base}/api/orders/${ord1.order.orderRef}?phoneLast4=9999`);
-    assert.equal(badTrackRes.status, 403);
-    console.log('✓ 4. Direct ordering, idempotency, server pricing, and order tracking verified.');
-
-    // Sold-out guard check
-    db.prepare(`UPDATE menu_items SET is_available = 0 WHERE id = ?`).run(firstItem.id);
-    const soldOutRes = await fetch(`${base}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...ordPayload, idempotencyKey: `sold-${Date.now()}` }),
-    });
-    assert.equal(soldOutRes.status, 409);
-    db.prepare(`UPDATE menu_items SET is_available = 1 WHERE id = ?`).run(firstItem.id);
+    for (const [route, method] of [['/api/orders','POST'], ['/api/orders/test','GET'], ['/api/coupons/validate','POST']]) {
+      const response = await fetch(base + route, { method });
+      assert.equal(response.status, 410);
+    }
+    for (const raw of [{stock:0},{stock:-2},{isAvailable:false},{inStock:'false'},{custom:0},{isAvailable:true,stockQuantity:0}]) {
+      assert.equal(derivePosInStock(raw, 'custom'), false);
+    }
+    assert.equal(derivePosInStock({}, 'custom'), true);
 
     // Unauthenticated admin guard
     const adminUnauth = await fetch(`${base}/api/admin/overview`);
@@ -185,6 +131,19 @@ async function runTests() {
     const ownerToken = signSessionToken('owner-test@paanagam.cafe', 'owner').token;
     const opsToken = signSessionToken('ops-test@paanagam.cafe', 'order_manager').token;
     const readOnlyToken = signSessionToken('viewer-test@paanagam.cafe', 'read_only').token;
+
+    const firstItem = boot.menu.find(m => m.isAvailable)!;
+    db.prepare('UPDATE menu_items SET is_available = 0 WHERE id = ?').run(firstItem.id);
+    try {
+      const publicBoot = await (await fetch(base + '/api/public/bootstrap')).json();
+      assert.ok(!publicBoot.menu.some((m: {id:string}) => m.id === firstItem.id));
+      const publicMenu = await (await fetch(base + '/api/menu')).json();
+      assert.ok(!JSON.stringify(publicMenu).includes(JSON.stringify(firstItem.id)));
+      const adminMenu = await (await fetch(base + '/api/admin/menu', {headers:{Authorization: `Bearer ${ownerToken}`}})).json();
+      assert.ok(JSON.stringify(adminMenu).includes(JSON.stringify(firstItem.id)));
+    } finally {
+      db.prepare('UPDATE menu_items SET is_available = 1 WHERE id = ?').run(firstItem.id);
+    }
 
     // RBAC checks
     const roSettingsPut = await fetch(`${base}/api/admin/settings`, {
@@ -221,32 +180,6 @@ async function runTests() {
     });
     assert.equal(setRes.status, 200);
 
-    // Ordering rule: below minOrderInr must fail with 400
-    const minOrdFail = await fetch(`${base}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...ordPayload, idempotencyKey: `min-fail-${Date.now()}` }),
-    });
-    assert.equal(minOrdFail.status, 400);
-
-    // Maintenance mode must block checkout with 503
-    await fetch(`${base}/api/admin/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
-      body: JSON.stringify({ maintenanceMode: true, minOrderInr: 0 }),
-    });
-    const maintRes = await fetch(`${base}/api/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...ordPayload, idempotencyKey: `maint-${Date.now()}` }),
-    });
-    assert.equal(maintRes.status, 503);
-    await fetch(`${base}/api/admin/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
-      body: JSON.stringify({ maintenanceMode: false }),
-    });
-
     const exportSetRes = await fetch(`${base}/api/admin/settings/export`, {
       headers: { Authorization: `Bearer ${ownerToken}` },
     });
@@ -257,14 +190,14 @@ async function runTests() {
     };
     assert.equal(exportedSettings.excludesSecrets, true);
     assert.ok(!('systemUserToken' in exportedSettings.siteSettings));
-    console.log('✓ 6. Settings A–M persistence, ordering guards, & secret-free export verified.');
+    console.log('✓ 6. Settings A–M persistence, & secret-free export verified.');
 
     // POS recovery endpoint
     const posRecRes = await fetch(`${base}/api/admin/pos/recover-orders`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${opsToken}` },
     });
-    assert.equal(posRecRes.status, 200);
+    assert.equal(posRecRes.status, 410);
 
     // WhatsApp Cloud API config, 11 templates, webhook verify & HMAC dedup, inbox + AI Auto-Reply OFF default
     const testSecret = 'test_meta_app_secret_12345';
@@ -504,11 +437,6 @@ async function runTests() {
       origWhInteg.last_error,
     );
 
-    for (const oid of createdOrderIds) {
-      db.prepare(`DELETE FROM whatsapp_queue WHERE order_id = ?`).run(oid);
-      db.prepare(`DELETE FROM coupon_redemptions WHERE order_id = ?`).run(oid);
-      db.prepare(`DELETE FROM orders WHERE id = ?`).run(oid);
-    }
     for (const rid of createdReviewIds) {
       db.prepare(`DELETE FROM reviews WHERE id = ?`).run(rid);
     }
@@ -521,7 +449,6 @@ async function runTests() {
     }
     db.prepare(`DELETE FROM settings_history WHERE created_at >= ?`).run(startTimeIso);
     db.prepare(`DELETE FROM audit_logs WHERE created_at >= ?`).run(startTimeIso);
-    db.prepare(`DELETE FROM analytics_events WHERE page = 'checkout' AND source = 'direct'`).run();
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

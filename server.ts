@@ -29,14 +29,12 @@ import {
 } from './server/auth.ts';
 import {
   getSanitizedPosConfig,
-  recoverFailedPosOrders,
-  submitOrderToPos,
+  startPosAutoSync,
   syncPosMenu,
   testPosConnection,
 } from './server/posAdapter.ts';
 import {
   disconnectWhatsAppIntegration,
-  enqueueWhatsAppNotification,
   getConversationMessages,
   getMetaWhatsAppConfig,
   getSanitizedMetaConfigForAdmin,
@@ -177,56 +175,6 @@ function sanitizeIntegrationRow(i: Record<string, unknown>) {
   };
 }
 
-function validateCouponServerSide(code: string, subtotalInr: number, categoriesInCart: string[]) {
-  const cleanCode = code.trim().toUpperCase();
-  if (!cleanCode) return { valid: false, reason: 'Coupon code is empty.', discountInr: 0 };
-
-  const offer = db
-    .prepare(`SELECT * FROM offers_coupons WHERE UPPER(code) = ? AND is_active = 1 AND is_approved = 1`)
-    .get(cleanCode) as Record<string, unknown> | undefined;
-
-  if (!offer) {
-    return { valid: false, reason: 'Coupon code not found or inactive.', discountInr: 0 };
-  }
-
-  const now = Date.now();
-  if (offer.start_at && new Date(String(offer.start_at)).getTime() > now) {
-    return { valid: false, reason: 'This offer has not started yet.', discountInr: 0 };
-  }
-  if (offer.expiry_at && new Date(String(offer.expiry_at)).getTime() < now) {
-    return { valid: false, reason: 'This coupon has expired.', discountInr: 0 };
-  }
-  if (Number(offer.used_count) >= Number(offer.max_uses)) {
-    return { valid: false, reason: 'Redemption limit reached for this coupon.', discountInr: 0 };
-  }
-  if (subtotalInr < Number(offer.min_order_inr)) {
-    return {
-      valid: false,
-      reason: `Minimum order of ₹${offer.min_order_inr} required for ${cleanCode}.`,
-      discountInr: 0,
-    };
-  }
-  const reqCat = String(offer.applicable_category || 'all');
-  if (reqCat !== 'all' && !categoriesInCart.includes(reqCat)) {
-    return {
-      valid: false,
-      reason: `Applicable only on ${reqCat} items.`,
-      discountInr: 0,
-    };
-  }
-
-  const type = String(offer.type);
-  const val = Number(offer.discount_value);
-  let discountInr = 0;
-  if (type === 'fixed') {
-    discountInr = Math.min(subtotalInr, val);
-  } else {
-    discountInr = Math.min(subtotalInr, Math.round((subtotalInr * val) / 100));
-  }
-
-  return { valid: true, offer: formatOfferRow(offer), discountInr };
-}
-
 export function createApp() {
   initDatabaseSafe();
   const app = express();
@@ -326,7 +274,7 @@ export function createApp() {
     const settings = getSettings();
     const menu = (
       db
-        .prepare(`SELECT * FROM menu_items WHERE is_published = 1 ORDER BY is_featured DESC, category ASC, name_en ASC`)
+        .prepare(`SELECT * FROM menu_items WHERE is_published = 1 AND is_available = 1 ORDER BY is_featured DESC, category ASC, name_en ASC`)
         .all() as Record<string, unknown>[]
     ).map(formatMenuRow);
 
@@ -451,371 +399,14 @@ export function createApp() {
   app.get('/api/menu', (_req, res) => {
     const menu = (
       db
-        .prepare(`SELECT * FROM menu_items WHERE is_published = 1 ORDER BY is_featured DESC, category ASC`)
+        .prepare(`SELECT * FROM menu_items WHERE is_published = 1 AND is_available = 1 ORDER BY is_featured DESC, category ASC`)
         .all() as Record<string, unknown>[]
     ).map(formatMenuRow);
     res.json({ items: menu, updatedAt: new Date().toISOString() });
   });
 
-  app.post('/api/coupons/validate', (req, res) => {
-    const { code, subtotalInr, categories } = req.body as {
-      code?: string;
-      subtotalInr?: number;
-      categories?: string[];
-    };
-    const result = validateCouponServerSide(
-      String(code || ''),
-      Number(subtotalInr || 0),
-      Array.isArray(categories) ? categories.map(String) : [],
-    );
-    res.json(result);
-  });
-
-  app.post('/api/orders', async (req, res) => {
-    try {
-      const settings = getSettings();
-      if (settings.maintenanceMode) {
-        res.status(503).json({
-          error: settings.maintenanceMessageEn || 'Website is currently in maintenance mode.',
-        });
-        return;
-      }
-      if (settings.temporaryClosure) {
-        res.status(409).json({
-          error: settings.temporaryClosureNoteEn || 'Café is temporarily closed for ordering.',
-        });
-        return;
-      }
-      if (!settings.onlineOrderingEnabled) {
-        res.status(403).json({ error: 'Online takeaway ordering is currently paused by the café.' });
-        return;
-      }
-
-      const body = req.body as {
-        idempotencyKey?: string;
-        customerName?: string;
-        customerPhone?: string;
-        pickupTime?: string;
-        orderType?: string;
-        notes?: string;
-        whatsappConsent?: boolean;
-        couponCode?: string | null;
-        language?: 'ta' | 'en';
-        items?: Array<{
-          productId: string;
-          variantId?: string;
-          addOnIds?: string[];
-          quantity: number;
-          notes?: string;
-        }>;
-      };
-
-      const idempotencyKey = (body.idempotencyKey || '').trim();
-      if (!idempotencyKey) {
-        res.status(400).json({ error: 'Idempotency key is required.' });
-        return;
-      }
-
-      const existingOrder = db
-        .prepare(`SELECT * FROM orders WHERE idempotency_key = ?`)
-        .get(idempotencyKey) as Record<string, unknown> | undefined;
-
-      if (existingOrder) {
-        res.json({
-          duplicatePrevented: true,
-          order: {
-            id: existingOrder.id,
-            orderRef: existingOrder.order_ref,
-            status: existingOrder.status,
-            subtotalInr: Number(existingOrder.subtotal_inr),
-            discountInr: Number(existingOrder.discount_inr),
-            totalInr: Number(existingOrder.total_inr),
-            whatsappNotificationStatus: existingOrder.whatsapp_notification_status,
-            whatsappLastError: existingOrder.whatsapp_last_error,
-            posSyncStatus: existingOrder.pos_sync_status,
-            items: JSON.parse(String(existingOrder.items_json)),
-            createdAt: existingOrder.created_at,
-          },
-        });
-        return;
-      }
-
-      const activeCount = (
-        db
-          .prepare(`SELECT COUNT(*) as c FROM orders WHERE status IN ('received', 'confirmed', 'preparing')`)
-          .get() as { c: number }
-      ).c;
-      if (settings.maxSimultaneousOrders > 0 && activeCount >= settings.maxSimultaneousOrders) {
-        res.status(429).json({
-          error: 'Kitchen queue is temporarily full. Please try again in a few minutes or call +91 7871797171.',
-        });
-        return;
-      }
-
-      const customerName = String(body.customerName || '').trim();
-      const customerPhone = String(body.customerPhone || '').trim();
-      const pickupTime = String(body.pickupTime || '').trim();
-      if (!customerName || customerPhone.replace(/\D/g, '').length < 10 || !pickupTime) {
-        res.status(400).json({ error: 'Valid name, 10-digit mobile number, and pickup time are required.' });
-        return;
-      }
-
-      if (!Array.isArray(body.items) || body.items.length === 0) {
-        res.status(400).json({ error: 'Cart cannot be empty.' });
-        return;
-      }
-
-      let subtotalInr = 0;
-      const categoriesInCart: string[] = [];
-      const validatedLines: Array<Record<string, unknown>> = [];
-
-      for (const line of body.items) {
-        const qty = Math.max(1, Math.min(50, Math.floor(Number(line.quantity || 1))));
-        const itemRow = db
-          .prepare(`SELECT * FROM menu_items WHERE id = ? AND is_published = 1`)
-          .get(String(line.productId)) as Record<string, unknown> | undefined;
-
-        if (!itemRow) {
-          res.status(400).json({ error: `Product not found: ${line.productId}` });
-          return;
-        }
-        if (!itemRow.is_available) {
-          res.status(409).json({
-            error: `Item "${itemRow.name_en}" is currently sold out. Please remove it from your cart.`,
-          });
-          return;
-        }
-
-        const item = formatMenuRow(itemRow);
-        categoriesInCart.push(String(item.category));
-        let unitPrice = item.priceInr;
-        let variantLabelTa = '';
-        let variantLabelEn = '';
-
-        if (line.variantId) {
-          const v = item.variants.find((vr: { id: string }) => vr.id === line.variantId);
-          if (v) {
-            unitPrice += Number(v.priceDeltaInr || 0);
-            variantLabelTa = v.labelTa;
-            variantLabelEn = v.labelEn;
-          }
-        }
-
-        const addOnLabels: string[] = [];
-        if (Array.isArray(line.addOnIds)) {
-          for (const aid of line.addOnIds) {
-            const ad = item.addOns.find((a: { id: string }) => a.id === aid);
-            if (ad) {
-              unitPrice += Number(ad.priceInr || 0);
-              addOnLabels.push(body.language === 'en' ? ad.labelEn : ad.labelTa);
-            }
-          }
-        }
-
-        const lineTotal = unitPrice * qty;
-        subtotalInr += lineTotal;
-        validatedLines.push({
-          productId: item.id,
-          nameTa: item.nameTa,
-          nameEn: item.nameEn,
-          variantLabelTa,
-          variantLabelEn,
-          addOnLabels,
-          unitPriceInr: unitPrice,
-          quantity: qty,
-          lineTotalInr: lineTotal,
-          notes: String(line.notes || '').slice(0, 140),
-        });
-      }
-
-      if (settings.minOrderInr > 0 && subtotalInr < settings.minOrderInr) {
-        res.status(400).json({
-          error: `Minimum takeaway order amount is ₹${settings.minOrderInr}.`,
-        });
-        return;
-      }
-
-      let discountInr = 0;
-      let appliedCoupon: string | null = null;
-      if (body.couponCode && body.couponCode.trim()) {
-        const couponRes = validateCouponServerSide(body.couponCode, subtotalInr, categoriesInCart);
-        if (!couponRes.valid) {
-          res.status(400).json({ error: couponRes.reason || 'Invalid coupon code.' });
-          return;
-        }
-        discountInr = couponRes.discountInr;
-        appliedCoupon = body.couponCode.trim().toUpperCase();
-      }
-
-      const totalInr = Math.max(0, subtotalInr - discountInr);
-      const now = new Date().toISOString();
-      const orderId = crypto.randomUUID();
-      const shortCode = Math.random().toString(36).substring(2, 6).toUpperCase();
-      const orderRef = `PNG-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${shortCode}`;
-      const lang: 'ta' | 'en' = body.language === 'en' ? 'en' : 'ta';
-      const whatsappConsent = Boolean(body.whatsappConsent);
-
-      const posResult = await submitOrderToPos({
-        orderRef,
-        idempotencyKey,
-        customerName,
-        customerPhone,
-        pickupTime,
-        items: validatedLines,
-        totalInr,
-      });
-
-      let notifStatus =
-        whatsappConsent && settings.autoOrderNotifications
-          ? 'queued_config_required'
-          : whatsappConsent
-            ? 'manual_dispatch_mode'
-            : 'consent_not_given';
-
-      db.prepare(
-        `INSERT INTO orders (
-          id, order_ref, idempotency_key, customer_name, customer_phone, pickup_time,
-          order_type, notes, whatsapp_consent, items_json, subtotal_inr, discount_inr,
-          total_inr, coupon_code, status, whatsapp_notification_status, pos_sync_status, language, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?)`,
-      ).run(
-        orderId,
-        orderRef,
-        idempotencyKey,
-        customerName,
-        customerPhone,
-        pickupTime,
-        body.orderType || 'takeaway_pickup',
-        String(body.notes || '').slice(0, 300),
-        whatsappConsent ? 1 : 0,
-        JSON.stringify(validatedLines),
-        subtotalInr,
-        discountInr,
-        totalInr,
-        appliedCoupon,
-        notifStatus,
-        posResult.posSyncStatus,
-        lang,
-        now,
-        now,
-      );
-
-      if (appliedCoupon) {
-        db.prepare(
-          `INSERT INTO coupon_redemptions (id, coupon_code, order_id, customer_phone, discount_inr, redeemed_at) VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(crypto.randomUUID(), appliedCoupon, orderId, customerPhone, discountInr, now);
-        db.prepare(`UPDATE offers_coupons SET used_count = used_count + 1 WHERE UPPER(code) = ?`).run(
-          appliedCoupon,
-        );
-      }
-
-      if (whatsappConsent && settings.autoOrderNotifications) {
-        const msgText =
-          lang === 'ta'
-            ? `பானகம் கஃபே வணக்கம் ${customerName}! உங்கள் டேக்அவே ஆர்டர் (${orderRef}) பெறப்பட்டது. மொத்தத் தொகை: ₹${totalInr}. பிக்கப் நேரம்: ${pickupTime}.`
-            : `Vanakkam ${customerName}! Paanagam Café received your takeaway order ${orderRef}. Total: ₹${totalInr}. Pickup: ${pickupTime}.`;
-
-        const enq = enqueueWhatsAppNotification({
-          idempotencyKey: `order-received-${orderId}`,
-          orderId,
-          orderRef,
-          recipientPhone: customerPhone,
-          messageType: 'order_received',
-          templateName: 'paanagam_order_received',
-          category: 'utility',
-          textBody: msgText,
-          templateParams: [customerName, orderRef, `₹${totalInr}`, pickupTime],
-          languageCode: lang,
-        });
-        notifStatus = enq.status;
-        db.prepare(`UPDATE orders SET whatsapp_notification_status = ? WHERE id = ?`).run(
-          notifStatus,
-          orderId,
-        );
-
-        if (appliedCoupon) {
-          enqueueWhatsAppNotification({
-            idempotencyKey: `coupon-conf-${orderId}`,
-            orderId,
-            orderRef,
-            recipientPhone: customerPhone,
-            messageType: 'coupon_confirmation',
-            templateName: 'paanagam_coupon_confirmation',
-            category: 'utility',
-            textBody:
-              lang === 'ta'
-                ? `கூப்பன் ${appliedCoupon} பயன்படுத்தப்பட்டது! ₹${discountInr} சேமிக்கப்பட்டது (${orderRef}).`
-                : `Coupon ${appliedCoupon} redeemed! You saved ₹${discountInr} on order ${orderRef}.`,
-            templateParams: [appliedCoupon, `₹${discountInr}`, orderRef],
-            languageCode: lang,
-          });
-        }
-
-        await processWhatsAppQueueOnce();
-      }
-
-      const refreshed = db.prepare(`SELECT * FROM orders WHERE id = ?`).get(orderId) as Record<string, unknown>;
-
-      db.prepare(
-        `INSERT INTO analytics_events (id, event_type, page, language, device_category, source, created_at) VALUES (?, 'order_submitted', 'checkout', ?, 'web', 'direct', ?)`,
-      ).run(crypto.randomUUID(), lang, now);
-
-      res.status(201).json({
-        duplicatePrevented: false,
-        order: {
-          id: refreshed.id,
-          orderRef: refreshed.order_ref,
-          customerName: refreshed.customer_name,
-          pickupTime: refreshed.pickup_time,
-          status: refreshed.status,
-          subtotalInr: Number(refreshed.subtotal_inr),
-          discountInr: Number(refreshed.discount_inr),
-          totalInr: Number(refreshed.total_inr),
-          couponCode: refreshed.coupon_code,
-          whatsappConsent: Boolean(refreshed.whatsapp_consent),
-          whatsappNotificationStatus: refreshed.whatsapp_notification_status,
-          whatsappLastError: refreshed.whatsapp_last_error,
-          posSyncStatus: refreshed.pos_sync_status,
-          items: JSON.parse(String(refreshed.items_json)),
-          createdAt: refreshed.created_at,
-        },
-      });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Order creation failed' });
-    }
-  });
-
-  app.get('/api/orders/:orderRef', (req, res) => {
-    const ref = req.params.orderRef.trim().toUpperCase();
-    const last4 = String(req.query.phoneLast4 || '').trim();
-    const row = db.prepare(`SELECT * FROM orders WHERE UPPER(order_ref) = ?`).get(ref) as
-      | Record<string, unknown>
-      | undefined;
-
-    if (!row) {
-      res.status(404).json({ error: 'Order reference not found.' });
-      return;
-    }
-    const phoneDigits = String(row.customer_phone).replace(/\D/g, '');
-    if (last4 && !phoneDigits.endsWith(last4)) {
-      res.status(403).json({ error: 'Phone verification digits do not match.' });
-      return;
-    }
-
-    res.json({
-      orderRef: row.order_ref,
-      status: row.status,
-      pickupTime: row.pickup_time,
-      subtotalInr: Number(row.subtotal_inr),
-      discountInr: Number(row.discount_inr),
-      totalInr: Number(row.total_inr),
-      whatsappNotificationStatus: row.whatsapp_notification_status,
-      whatsappLastError: row.whatsapp_last_error,
-      posSyncStatus: row.pos_sync_status,
-      items: JSON.parse(String(row.items_json)),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    });
+  app.all(['/api/orders', '/api/orders/:orderRef', '/api/coupons/validate'], (_req, res) => {
+    res.status(410).json({ error: 'Online ordering has been removed. Please order at the café counter.' });
   });
 
   app.post('/api/reviews', async (req, res) => {
@@ -1546,11 +1137,9 @@ export function createApp() {
     }
   });
 
-  app.post('/api/admin/pos/recover-orders', requireAdmin, requireRole(ROLE_OPS), async (req: AdminRequest, res) => {
-    res.json(await recoverFailedPosOrders(req.adminUser!.email));
+  app.post('/api/admin/pos/recover-orders', requireAdmin, requireRole(ROLE_OPS), (_req, res) => {
+    res.status(410).json({ error: 'Online ordering has been removed. Please order at the café counter.' });
   });
-
-  // -------------------- ORDERS & WHATSAPP CLOUD API --------------------
 
   app.get('/api/admin/orders', requireAdmin, requireRole(ROLE_ANY), (_req, res) => {
     const rows = (
@@ -1581,81 +1170,8 @@ export function createApp() {
     res.json({ orders: rows });
   });
 
-  app.patch('/api/admin/orders/:id/status', requireAdmin, requireRole(ROLE_OPS), async (req: AdminRequest, res) => {
-    const { status } = req.body as { status?: string };
-    const allowed = new Set(['received', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled']);
-    if (!status || !allowed.has(status)) {
-      res.status(400).json({ error: 'Invalid order status.' });
-      return;
-    }
-
-    const order = db.prepare(`SELECT * FROM orders WHERE id = ?`).get(req.params.id) as
-      | Record<string, unknown>
-      | undefined;
-    if (!order) {
-      res.status(404).json({ error: 'Order not found.' });
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const settings = getSettings();
-    db.prepare(`UPDATE orders SET status = ?, updated_at = ? WHERE id = ?`).run(status, now, req.params.id);
-    recordAudit(req.adminUser!.email, 'ORDER_STATUS_UPDATED', String(order.order_ref), `Status -> ${status}`);
-
-    if (order.whatsapp_consent && status !== 'received' && settings.autoOrderNotifications) {
-      const lang = order.language === 'en' ? 'en' : 'ta';
-      const statusTextTa: Record<string, string> = {
-        confirmed: 'உறுதி செய்யப்பட்டது',
-        preparing: 'தயாராகிக் கொண்டிருக்கிறது',
-        ready: 'பிக்கப் செய்யத் தயாராக உள்ளது',
-        completed: 'நிறைவடைந்தது — நன்றி!',
-        cancelled: 'ரத்து செய்யப்பட்டது',
-      };
-      const textBody =
-        lang === 'ta'
-          ? `பானகம் கஃபே (${order.order_ref}): உங்கள் ஆர்டர் நிலை — ${statusTextTa[status] || status}.`
-          : `Paanagam Café (${order.order_ref}): Your order status is now "${status}".`;
-
-      const templateName = `paanagam_order_${status}`;
-      const enq = enqueueWhatsAppNotification({
-        idempotencyKey: `order-status-${order.id}-${status}`,
-        orderId: String(order.id),
-        orderRef: String(order.order_ref),
-        recipientPhone: String(order.customer_phone),
-        messageType: `order_${status}`,
-        templateName,
-        category: 'utility',
-        textBody,
-        templateParams: [String(order.order_ref), status],
-        languageCode: lang,
-      });
-      db.prepare(`UPDATE orders SET whatsapp_notification_status = ? WHERE id = ?`).run(
-        enq.status,
-        order.id,
-      );
-
-      if (status === 'completed') {
-        enqueueWhatsAppNotification({
-          idempotencyKey: `order-receipt-${order.id}`,
-          orderId: String(order.id),
-          orderRef: String(order.order_ref),
-          recipientPhone: String(order.customer_phone),
-          messageType: 'digital_receipt',
-          templateName: 'paanagam_digital_receipt',
-          category: 'utility',
-          textBody:
-            lang === 'ta'
-              ? `டிஜிட்டல் ரசீது (${order.order_ref}): மொத்தத் தொகை ₹${order.total_inr}. பானகம் கஃபே வந்தமைக்கு நன்றி!`
-              : `Digital Receipt (${order.order_ref}): Total ₹${order.total_inr}. Thank you for visiting Paanagam Café!`,
-          templateParams: [String(order.order_ref), `₹${order.total_inr}`],
-          languageCode: lang,
-        });
-      }
-
-      await processWhatsAppQueueOnce();
-    }
-
-    res.json({ updated: true, status });
+  app.patch('/api/admin/orders/:id/status', requireAdmin, requireRole(ROLE_OPS), (_req, res) => {
+    res.status(410).json({ error: 'Online ordering has been removed. Please order at the café counter.' });
   });
 
   app.get('/api/admin/whatsapp/status', requireAdmin, requireRole(ROLE_ANY), (_req, res) => {
@@ -2287,6 +1803,7 @@ function initDatabaseSafe() {
 
 async function startServer() {
   const app = createApp();
+  startPosAutoSync();
   const httpServer = http.createServer(app);
   const port = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
@@ -2317,7 +1834,7 @@ async function startServer() {
         : '';
       const html = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
       const base = publicOrigin(req);
-      const menu = (db.prepare('SELECT * FROM menu_items WHERE is_published = 1 ORDER BY category, name_en').all() as Record<string, unknown>[]).map(formatMenuRow);
+      const menu = (db.prepare('SELECT * FROM menu_items WHERE is_published = 1 AND is_available = 1 ORDER BY category, name_en').all() as Record<string, unknown>[]).map(formatMenuRow);
       const schema = {
         '@context': 'https://schema.org', '@type': 'CafeOrCoffeeShop',
         name: settings.businessNameEn, alternateName: settings.businessNameTa,
