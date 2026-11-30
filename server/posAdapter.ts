@@ -303,7 +303,7 @@ export async function syncPosMenu(actor: string, opts: { audit?: boolean } = {})
     `UPDATE integrations SET status = 'connected', last_synced_at = ?, last_error = NULL WHERE id = 'paanagam_pos'`,
   ).run(now);
   if (seen.size) {
-    const rows = db.prepare('SELECT id, pos_product_id FROM menu_items WHERE is_available = 1').all() as { id: string; pos_product_id: string }[];
+    const rows = db.prepare("SELECT id, pos_product_id FROM menu_items WHERE is_available = 1 AND pos_product_id IS NOT NULL AND pos_product_id <> ''").all() as { id: string; pos_product_id: string }[];
     const hide = db.prepare('UPDATE menu_items SET is_available = 0, updated_at = ? WHERE id = ?');
     for (const row of rows) if (!seen.has(row.pos_product_id)) hiddenCount += hide.run(now, row.id).changes;
   }
