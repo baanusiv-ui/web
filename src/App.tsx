@@ -14,7 +14,6 @@ import { HeroAndStory } from './components/HeroAndStory';
 import { MenuAndOffers } from './components/MenuAndOffers';
 import { CommunitySections } from './components/CommunitySections';
 import { Footer } from './components/Footer';
-import { CartDrawer, type LocalCartItem } from './components/CartDrawer';
 import { ChatbotDrawer } from './components/ChatbotDrawer';
 import { OfflineIndicator } from './components/PWAInstallAndStatus';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -98,17 +97,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [bootstrapError, setBootstrapError] = useState(false);
 
-  const [cart, setCart] = useState<LocalCartItem[]>(() => {
-    try {
-      const raw = window.localStorage.getItem('paanagam_cart_v1');
-      return raw ? (JSON.parse(raw) as LocalCartItem[]) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [cartOpen, setCartOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [couponForCart, setCouponForCart] = useState('');
 
   // Consent-gated non-PII analytics state
   const [cookieConsentChoice, setCookieConsentChoice] = useState<'granted' | 'declined' | null>(() => {
@@ -162,14 +151,7 @@ export default function App() {
         : 'Paanagam Café Valayapatty — Filter Coffee & Stories | பானகம்';
   }, [lang]);
 
-  // Persist cart cleanly
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('paanagam_cart_v1', JSON.stringify(cart));
-    } catch {
-      // ignore
-    }
-  }, [cart]);
+  useEffect(() => { try { window.localStorage.removeItem('paanagam_cart_v1'); } catch { /* storage unavailable */ } }, []);
 
   // Delay subtle privacy banner slightly so initial viewport stays uncluttered
   useEffect(() => {
@@ -317,46 +299,6 @@ export default function App() {
     }
   };
 
-  const handleAddToCart = (
-    item: MenuItem,
-    variantId?: string,
-    addOnIds: string[] = [],
-    notes = '',
-  ) => {
-    const sortedAddOns = [...addOnIds].sort();
-    const key = `${item.id}::${variantId || 'default'}::${sortedAddOns.join(',')}::${notes.trim()}`;
-    setCart((prev) => {
-      const existing = prev.find((c) => c.key === key);
-      if (existing) {
-        return prev.map((c) => (c.key === key ? { ...c, quantity: c.quantity + 1 } : c));
-      }
-      return [...prev, { key, product: item, variantId, addOnIds: sortedAddOns, quantity: 1, notes }];
-    });
-  };
-
-  const handleUpdateQty = (key: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((c) => (c.key === key ? { ...c, quantity: c.quantity + delta } : c))
-        .filter((c) => c.quantity > 0),
-    );
-  };
-
-  const handleRemoveItem = (key: string) => {
-    setCart((prev) => prev.filter((c) => c.key !== key));
-  };
-
-  const handleClearCart = () => {
-    setCart([]);
-  };
-
-  const handleApplyCouponToCart = (code: string) => {
-    setCouponForCart(code);
-    setCartOpen(true);
-  };
-
-  const totalCartItems = cart.reduce((sum, item) => sum + item.quantity, 0);
-
   if (isAdminView) {
     return (
       <AdminDashboard
@@ -419,8 +361,6 @@ export default function App() {
       <Navbar
         lang={lang}
         onToggleLang={handleToggleLang}
-        cartCount={totalCartItems}
-        onOpenCart={() => setCartOpen(true)}
         onOpenChat={() => setChatOpen(true)}
         onNavigateSection={handleNavigateSection}
         onOpenAdmin={openAdmin}
@@ -433,7 +373,6 @@ export default function App() {
           lang={lang}
           settings={data.settings}
           onJumpToMenu={() => handleNavigateSection('menu')}
-          onOpenCart={() => setCartOpen(true)}
         />
 
         <MenuAndOffers
@@ -442,8 +381,6 @@ export default function App() {
           offers={data.offers}
           posStatus={data.systemMeta.posStatus}
           lastUpdatedAt={data.systemMeta.lastMenuUpdatedAt}
-          onAddToCart={handleAddToCart}
-          onApplyCouponToCart={handleApplyCouponToCart}
         />
 
         <section id="faq" aria-labelledby="faq-heading" className="max-w-4xl mx-auto px-6 py-12 space-y-4">
@@ -464,7 +401,7 @@ export default function App() {
           onReviewSubmitted={(rev) =>
             setData((prev) => (prev ? { ...prev, reviews: [rev, ...prev.reviews] } : prev))
           }
-          onApplyCoupon={handleApplyCouponToCart}
+          onApplyCoupon={(code) => { void navigator.clipboard?.writeText(code); }}
         />
       </main>
 
@@ -485,7 +422,7 @@ export default function App() {
           <p className="text-xs text-[#302019]/85 leading-relaxed">
             {lang === 'ta'
               ? 'மெனு அனுபவத்தை மேம்படுத்த விருப்பப் பகுப்பாய்வு குக்கீகளைப் பயன்படுத்தலாமா? அத்தியாவசிய ஆர்டர் சேமிப்பு எப்போதும் செயல்படும்.'
-              : 'Allow optional anonymous analytics to help us improve our Valayapatty café menu? Essential cart & PWA storage stays active.'}
+              : 'Allow optional anonymous analytics to help us improve our Valayapatty café menu? Essential PWA storage stays active.'}
           </p>
           <div className="flex items-center gap-2">
             <button
@@ -505,25 +442,6 @@ export default function App() {
           </div>
         </aside>
       )}
-
-      <CartDrawer
-        isOpen={cartOpen}
-        onClose={() => setCartOpen(false)}
-        lang={lang}
-        cart={cart}
-        onUpdateQty={handleUpdateQty}
-        onRemoveItem={handleRemoveItem}
-        onClearCart={handleClearCart}
-        initialCouponCode={couponForCart}
-        orderTypesEnabled={data.settings.orderTypesEnabled || ['takeaway_pickup']}
-        collectionSlots={data.settings.collectionSlots}
-        minOrderInr={data.settings.minOrderInr}
-        onlineOrderingEnabled={data.settings.onlineOrderingEnabled !== false}
-        temporaryClosure={Boolean(data.settings.temporaryClosure)}
-        maintenanceMode={Boolean(data.settings.maintenanceMode)}
-        temporaryClosureNoteTa={data.settings.temporaryClosureNoteTa}
-        temporaryClosureNoteEn={data.settings.temporaryClosureNoteEn}
-      />
 
       {data.settings.geminiChatbotEnabled !== false && (
         <ChatbotDrawer
