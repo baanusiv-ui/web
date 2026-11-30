@@ -21,7 +21,6 @@ import type {
   IntegrationInfo,
   MenuItem,
   OrderRecord,
-  OrderStatus,
   ReviewItem,
   SiteSettings,
   UsageCostSummary,
@@ -218,22 +217,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
     : { 'Content-Type': 'application/json' };
 
-  const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
-    if (!token) return;
-    const res = await fetch(`/api/admin/orders/${orderId}/status`, {
-      method: 'PATCH',
-      headers: authHeaders,
-      body: JSON.stringify({ status }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setStatusNotice(data.error || 'Permission denied or update failed.');
-      return;
-    }
-    setStatusNotice(`Updated order status to ${status} and queued Cloud API notification.`);
-    await loadAdminData(token);
-  };
-
   const toggleMenuField = async (item: MenuItem, patch: Partial<MenuItem>) => {
     if (!token) return;
     await fetch(`/api/admin/menu/${item.id}`, {
@@ -350,7 +333,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <p className="text-xs text-[#302019]/75">
               {needsSetup
                 ? 'Set your primary admin email and passcode once to secure the dashboard.'
-                : 'Sign in to manage menu sync, WhatsApp Cloud API orders, AI drafts, and site content.'}
+                : 'Sign in to manage menu sync, WhatsApp Cloud API messages, AI drafts, and site content.'}
             </p>
           </div>
 
@@ -405,7 +388,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const unreadThreads = overview?.metrics.unreadWhatsAppThreads || 0;
   const navTabs: Array<{ id: AdminTab; label: string; badge?: number }> = [
     { id: 'overview', label: 'Overview & Analytics' },
-    { id: 'orders', label: 'Orders & Queue' },
+    { id: 'orders', label: 'Order history (archived)' },
     { id: 'inbox', label: 'WhatsApp Inbox', badge: unreadThreads },
     { id: 'whatsapp', label: 'WhatsApp Settings' },
     { id: 'menu', label: 'Menu & POS Sync' },
@@ -521,9 +504,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {[
                 { label: 'Website Visitors', val: overview.metrics.websiteVisitors },
                 { label: 'Menu Views', val: overview.metrics.menuViews },
-                { label: 'Orders Submitted', val: overview.metrics.ordersSubmitted },
-                { label: 'Confirmed POS Orders', val: overview.metrics.confirmedPosOrders },
-                { label: 'Gross Order Value', val: `₹${overview.metrics.grossOrderValueInr}` },
                 { label: 'Coupon Redemptions', val: overview.metrics.couponRedemptions },
                 { label: 'Unread WA Threads', val: unreadThreads },
                 {
@@ -629,34 +609,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-2xl font-bold text-[#792509]">
-                Orders & Official WhatsApp Cloud API Queue
+                Order history (archived)
               </h2>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await fetch('/api/admin/pos/recover-orders', {
-                      method: 'POST',
-                      headers: authHeaders,
-                    });
-                    const d = (await res.json()) as {
-                      recovered?: number;
-                      attempted?: number;
-                      error?: string;
-                    };
-                    if (!res.ok) {
-                      setStatusNotice(d.error || 'Could not recover POS orders.');
-                    } else {
-                      setStatusNotice(
-                        `POS recovery checked ${d.attempted ?? 0} pending order(s); synced ${d.recovered ?? 0}.`,
-                      );
-                    }
-                    if (token) await loadAdminData(token);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#792509]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#792509] hover:bg-[#FDF2DE]"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Recover Pending POS Orders
-                </button>
+                
                 <button
                   type="button"
                   onClick={async () => {
@@ -706,14 +662,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <th className="p-3">Total</th>
                     <th className="p-3">POS</th>
                     <th className="p-3">WhatsApp Cloud API</th>
-                    <th className="p-3">Update Status</th>
+                    <th className="p-3">Archived Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#792509]/10">
                   {orders.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-6 text-center text-[#302019]/65">
-                        No takeaway orders submitted yet.
+                        No archived orders.
                       </td>
                     </tr>
                   ) : (
@@ -729,17 +685,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <td className="p-3 font-mono">{ord.posSyncStatus}</td>
                         <td className="p-3 font-mono">{ord.whatsappNotificationStatus}</td>
                         <td className="p-3">
-                          <select
-                            value={ord.status}
-                            onChange={(e) => updateOrderStatus(ord.id, e.target.value as OrderStatus)}
-                            className="rounded border border-[#792509]/25 bg-[#FFF8EB] px-2 py-1 text-xs"
-                          >
-                            {['received', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'].map((s) => (
-                              <option key={s} value={s}>
-                                {s}
-                              </option>
-                            ))}
-                          </select>
+                          <span>{ord.status}</span>
                         </td>
                       </tr>
                     ))
