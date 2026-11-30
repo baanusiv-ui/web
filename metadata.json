@@ -1,0 +1,8 @@
+{
+  "name": "Paanagam Café — பானகம்",
+  "description": "Paanagam Café (பானகம் — காபியும் கதையும்) — Neighborhood Tamil heritage café in Valayapatty, Namakkal featuring traditional filter coffee, Paanagam refreshments, live POS menu, direct WhatsApp Cloud API ordering, and bilingual AI assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

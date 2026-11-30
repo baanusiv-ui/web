@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <style>
+      .bg { fill: #FFF8EB; stroke: #792509; stroke-opacity: 0.22; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #FFF8EB; stroke: #C3440C; stroke-opacity: 0.45; }
+      }
+    </style>
+  </defs>
+  <rect class="bg" x="4" y="4" width="120" height="120" rx="28" stroke-width="3" />
+  <g fill="none" stroke="#C3440C" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Four cardinal ornamental loops forming the traditional kolam knot -->
+    <path d="M 64 64 L 46 46 C 36 36 44 20 64 20 C 84 20 92 36 82 46 L 46 82 C 36 92 44 108 64 108 C 84 108 92 92 82 82 Z" />
+    <path d="M 64 64 L 46 82 C 36 92 20 84 20 64 C 20 44 36 36 46 46 L 82 82 C 92 92 108 84 108 64 C 108 44 92 36 82 46 Z" />
+  </g>
+  <circle cx="64" cy="34" r="3.2" fill="#C3440C" />
+  <circle cx="64" cy="94" r="3.2" fill="#C3440C" />
+  <circle cx="34" cy="64" r="3.2" fill="#C3440C" />
+  <circle cx="94" cy="64" r="3.2" fill="#C3440C" />
+</svg>
