@@ -151,7 +151,7 @@ export const CommunitySections: React.FC<CommunitySectionsProps> = ({
                           onClick={() => onApplyCoupon(ev.linkedCouponCode!)}
                           className="font-mono font-semibold text-[#C3440C] underline underline-offset-2"
                         >
-                          {lang === 'ta' ? 'கூப்பன்:' : 'Use Coupon:'} {ev.linkedCouponCode}
+                          {lang === 'ta' ? 'குறியீட்டை நகலெடு:' : 'Copy Code:'} {ev.linkedCouponCode}
                         </button>
                       )}
                     </div>
