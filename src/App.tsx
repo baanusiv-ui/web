@@ -401,7 +401,7 @@ export default function App() {
           onReviewSubmitted={(rev) =>
             setData((prev) => (prev ? { ...prev, reviews: [rev, ...prev.reviews] } : prev))
           }
-          onApplyCoupon={(code) => { void navigator.clipboard?.writeText(code); }}
+          onApplyCoupon={async (code) => { try { await navigator.clipboard.writeText(code); } catch { /* Clipboard unavailable; code remains visible. */ } }}
         />
       </main>
 
@@ -421,7 +421,7 @@ export default function App() {
         >
           <p className="text-xs text-[#302019]/85 leading-relaxed">
             {lang === 'ta'
-              ? 'மெனு அனுபவத்தை மேம்படுத்த விருப்பப் பகுப்பாய்வு குக்கீகளைப் பயன்படுத்தலாமா? அத்தியாவசிய ஆர்டர் சேமிப்பு எப்போதும் செயல்படும்.'
+              ? 'மெனு அனுபவத்தை மேம்படுத்த விருப்பப் பகுப்பாய்வு குக்கீகளைப் பயன்படுத்தலாமா? அத்தியாவசிய PWA சேமிப்பு எப்போதும் செயல்படும்.'
               : 'Allow optional anonymous analytics to help us improve our Valayapatty café menu? Essential PWA storage stays active.'}
           </p>
           <div className="flex items-center gap-2">
