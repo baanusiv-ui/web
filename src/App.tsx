@@ -13,6 +13,7 @@ import { Navbar } from './components/Navbar';
 import { HeroAndStory } from './components/HeroAndStory';
 import { MenuAndOffers } from './components/MenuAndOffers';
 import { CommunitySections } from './components/CommunitySections';
+import { Footer } from './components/Footer';
 import { CartDrawer, type LocalCartItem } from './components/CartDrawer';
 import { ChatbotDrawer } from './components/ChatbotDrawer';
 import { OfflineIndicator } from './components/PWAInstallAndStatus';
@@ -464,11 +465,16 @@ export default function App() {
             setData((prev) => (prev ? { ...prev, reviews: [rev, ...prev.reviews] } : prev))
           }
           onApplyCoupon={handleApplyCouponToCart}
-          onOpenAdmin={openAdmin}
-          cookieConsent={cookieConsentChoice === 'granted'}
-          onUpdateCookieConsent={handleUpdateCookieConsent}
         />
       </main>
+
+      <Footer
+        lang={lang}
+        settings={data.settings}
+        onOpenAdmin={openAdmin}
+        cookieConsent={cookieConsentChoice === 'granted'}
+        onUpdateCookieConsent={handleUpdateCookieConsent}
+      />
 
       {/* Subtle Consent-Gated Analytics Banner (Desktop bottom-left so mobile sticky stays <=15%) */}
       {showConsentPrompt && cookieConsentChoice === null && (

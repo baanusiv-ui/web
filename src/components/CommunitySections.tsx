@@ -18,9 +18,7 @@ import type {
   StoryArticle,
 } from '../types';
 import { KolamCornerAccent, KolamDivider, KolamPattern } from './KolamPattern';
-import { OfficialLogo } from './OfficialLogo';
 import { PWAInstallButton } from './PWAInstallAndStatus';
-import { Footer, type FooterLegalTab } from './Footer';
 
 interface CommunitySectionsProps {
   lang: Lang;
@@ -31,9 +29,6 @@ interface CommunitySectionsProps {
   reviews: ReviewItem[];
   onReviewSubmitted: (review: ReviewItem) => void;
   onApplyCoupon: (code: string) => void;
-  onOpenAdmin: () => void;
-  cookieConsent: boolean;
-  onUpdateCookieConsent: (val: boolean) => void;
 }
 
 export const CommunitySections: React.FC<CommunitySectionsProps> = ({
@@ -45,14 +40,10 @@ export const CommunitySections: React.FC<CommunitySectionsProps> = ({
   reviews,
   onReviewSubmitted,
   onApplyCoupon,
-  onOpenAdmin,
-  cookieConsent,
-  onUpdateCookieConsent,
 }) => {
   const [galleryCat, setGalleryCat] = useState('all');
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
   const [activeStory, setActiveStory] = useState<StoryArticle | null>(null);
-  const [legalTab, setLegalTab] = useState<null | FooterLegalTab>(null);
 
   // Review Form State
   const [revName, setRevName] = useState('');
@@ -65,12 +56,6 @@ export const CommunitySections: React.FC<CommunitySectionsProps> = ({
   const [revSuggest, setRevSuggest] = useState('');
   const [revLoading, setRevLoading] = useState(false);
   const [revSuccess, setRevSuccess] = useState('');
-
-  // Data deletion/export form
-  const [reqType, setReqType] = useState<'export' | 'deletion'>('deletion');
-  const [reqPhone, setReqPhone] = useState('');
-  const [reqEmail, setReqEmail] = useState('');
-  const [reqDone, setReqDone] = useState('');
 
   const filteredGallery =
     galleryCat === 'all' ? gallery : gallery.filter((g) => g.category === galleryCat);
@@ -109,24 +94,6 @@ export const CommunitySections: React.FC<CommunitySectionsProps> = ({
       }
     } finally {
       setRevLoading(false);
-    }
-  };
-
-  const handleDataRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await fetch('/api/privacy/data-request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestType: reqType, customerPhone: reqPhone, customerEmail: reqEmail }),
-    });
-    if (res.ok) {
-      setReqDone(
-        lang === 'ta'
-          ? 'உங்கள் தரவு கோரிக்கை பதிவு செய்யப்பட்டது.'
-          : 'Your privacy request has been logged for admin processing.',
-      );
-      setReqPhone('');
-      setReqEmail('');
     }
   };
 
@@ -573,13 +540,6 @@ export const CommunitySections: React.FC<CommunitySectionsProps> = ({
         </div>
       </section>
 
-      <Footer
-        lang={lang}
-        settings={settings}
-        onSelectLegalTab={setLegalTab}
-        onOpenAdmin={onOpenAdmin}
-      />
-
       {/* Story Reader Modal */}
       {activeStory && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
@@ -640,85 +600,6 @@ export const CommunitySections: React.FC<CommunitySectionsProps> = ({
             <p className="text-xs text-[#302019]/80">
               {lang === 'ta' ? lightboxItem.captionTa : lightboxItem.captionEn}
             </p>
-          </div>
-        </div>
-      )}
-
-      {/* Legal, Cookie & Customer Data Rights Modal */}
-      {legalTab && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-[#FFF8EB] border border-[#792509]/25 p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-[#792509]">
-                {legalTab === 'privacy' && (lang === 'ta' ? 'தனியுரிமைக் கொள்கை' : 'Privacy Policy')}
-                {legalTab === 'terms' && (lang === 'ta' ? 'விதிமுறைகள்' : 'Terms & Conditions')}
-                {legalTab === 'cancellation' && (lang === 'ta' ? 'ரத்து கொள்கை' : 'Ordering & Cancellation')}
-                {legalTab === 'cookies' && (lang === 'ta' ? 'குக்கீ விருப்பங்கள்' : 'Cookie Preferences')}
-                {legalTab === 'data_request' && (lang === 'ta' ? 'தரவு கோரிக்கை' : 'Customer Data Export / Deletion')}
-              </h3>
-              <button type="button" onClick={() => setLegalTab(null)} className="p-1.5">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {legalTab === 'privacy' && (
-              <p className="text-sm leading-relaxed">{lang === 'ta' ? settings.privacyPolicyTa : settings.privacyPolicyEn}</p>
-            )}
-            {legalTab === 'terms' && (
-              <p className="text-sm leading-relaxed">{lang === 'ta' ? settings.termsTa : settings.termsEn}</p>
-            )}
-            {legalTab === 'cancellation' && (
-              <p className="text-sm leading-relaxed">{lang === 'ta' ? settings.cancellationPolicyTa : settings.cancellationPolicyEn}</p>
-            )}
-            {legalTab === 'cookies' && (
-              <div className="space-y-3 text-sm">
-                <p>
-                  {lang === 'ta'
-                    ? 'மெனு செயல்திறன் மற்றும் பகுப்பாய்வு நிகழ்வுகளுக்கு உங்கள் அனுமதியைத் தேர்ந்தெடுக்கலாம்.'
-                    : 'Choose whether to allow optional non-PII analytics tracking (Essential PWA & cart storage stays active).'}
-                </p>
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={cookieConsent}
-                    onChange={(e) => onUpdateCookieConsent(e.target.checked)}
-                    className="accent-[#C3440C]"
-                  />
-                  <span>{lang === 'ta' ? 'விருப்பப் பகுப்பாய்வு குக்கீகளை அனுமதி' : 'Allow optional analytics'}</span>
-                </label>
-              </div>
-            )}
-            {legalTab === 'data_request' && (
-              <form onSubmit={handleDataRequest} className="space-y-3 text-sm">
-                <select
-                  value={reqType}
-                  onChange={(e) => setReqType(e.target.value as 'export' | 'deletion')}
-                  className="w-full rounded-lg border border-[#792509]/20 bg-white px-3 py-2"
-                >
-                  <option value="deletion">{lang === 'ta' ? 'எனது தரவை நீக்கவும்' : 'Request Data Deletion'}</option>
-                  <option value="export">{lang === 'ta' ? 'எனது தரவைப் பெறவும்' : 'Request Data Export'}</option>
-                </select>
-                <input
-                  type="tel"
-                  value={reqPhone}
-                  onChange={(e) => setReqPhone(e.target.value)}
-                  placeholder="+91 98765 43210"
-                  className="w-full rounded-lg border border-[#792509]/20 bg-white px-3 py-2"
-                  required
-                />
-                <input
-                  type="email"
-                  value={reqEmail}
-                  onChange={(e) => setReqEmail(e.target.value)}
-                  placeholder="Email (optional)"
-                  className="w-full rounded-lg border border-[#792509]/20 bg-white px-3 py-2"
-                />
-                {reqDone && <p className="text-xs text-emerald-700">{reqDone}</p>}
-                <button type="submit" className="w-full rounded-lg bg-[#C3440C] py-2.5 text-white font-semibold">
-                  {lang === 'ta' ? 'கோரிக்கையை அனுப்பவும்' : 'Submit Request'}
-                </button>
-              </form>
-            )}
           </div>
         </div>
       )}
