@@ -8,7 +8,6 @@ interface HeroAndStoryProps {
   lang: Lang;
   settings: SiteSettings;
   onJumpToMenu: () => void;
-  onOpenCart: () => void;
 }
 
 function getISTTimeParts() {
@@ -29,7 +28,6 @@ export const HeroAndStory: React.FC<HeroAndStoryProps> = ({
   lang,
   settings,
   onJumpToMenu,
-  onOpenCart,
 }) => {
   const [countdown, setCountdown] = useState({ days: 0, hours: 0, mins: 0, secs: 0, launched: false });
   const [isCafeOpenNow, setIsCafeOpenNow] = useState(false);
@@ -179,17 +177,10 @@ export const HeroAndStory: React.FC<HeroAndStoryProps> = ({
                   onClick={onJumpToMenu}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#C3440C] px-6 py-3.5 text-sm font-semibold text-white hover:bg-[#792509] transition-colors min-h-[46px]"
                 >
-                  <span>{lang === 'ta' ? 'மெனு பார்த்து ஆர்டர் செய்க' : 'Explore Menu & Order'}</span>
+                  <span>{lang === 'ta' ? 'மெனுவைப் பார்க்க' : 'Explore Menu'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onOpenCart}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#792509]/30 bg-white/80 px-5 py-3.5 text-sm font-semibold text-[#792509] hover:bg-[#FDF2DE] transition-colors min-h-[46px]"
-                >
-                  <span>{lang === 'ta' ? 'டேக்அவே கூடை' : 'Takeaway Checkout'}</span>
-                </button>
               </div>
             </div>
 
