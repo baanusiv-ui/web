@@ -35,7 +35,6 @@ const SECTIONS = [
   { id: 'E', label: 'E. Facebook & Instagram', keywords: 'facebook instagram meta social page publishing' },
   { id: 'F', label: 'F. Google Services', keywords: 'google maps business profile reviews analytics search console' },
   { id: 'G', label: 'G. Gemini AI', keywords: 'gemini model quota fallback chatbot marketing sentiment' },
-  { id: 'H', label: 'H. Ordering Rules', keywords: 'ordering takeaway slots min order prep time coupon payment' },
   { id: 'I', label: 'I. Notifications', keywords: 'alerts triggers orders failures quota token backup' },
   { id: 'J', label: 'J. User & Security (RBAC)', keywords: 'users roles owner security passcode session allowlist consent' },
   { id: 'K', label: 'K. Hosting & Domain', keywords: 'domain ssl sitemap robots seo pwa maintenance version' },
@@ -493,7 +492,7 @@ export const AdminSettingsModule: React.FC<AdminSettingsModuleProps> = ({
                     onChange={(e) => setDraft({ ...draft, temporaryClosure: e.target.checked })}
                     className="accent-[#C3440C]"
                   />
-                  <span>Enable Temporary Store Closure (blocks checkout orders cleanly)</span>
+                  <span>Enable Temporary Store Closure</span>
                 </label>
                 {draft.temporaryClosure && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -730,15 +729,7 @@ export const AdminSettingsModule: React.FC<AdminSettingsModuleProps> = ({
                 >
                   Sync Menu Now
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    runWaAction('/api/admin/pos/recover-orders', 'POS Failed Order Recovery', 'POST')
-                  }
-                  className="rounded-lg bg-[#C3440C] px-3.5 py-2 font-semibold text-white"
-                >
-                  Recover Pending POS Orders
-                </button>
+                
               </div>
             </div>
           )}
@@ -1023,100 +1014,13 @@ export const AdminSettingsModule: React.FC<AdminSettingsModuleProps> = ({
             </div>
           )}
 
-          {/* H. ORDERING RULES */}
-          {activeSection === 'H' && (
-            <div className="space-y-4">
-              <h3 className="text-base font-bold text-[#792509]">H. Takeaway Ordering & Checkout Rules</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="font-semibold">Minimum Order Amount (₹)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    value={draft.minOrderInr}
-                    onChange={(e) => setDraft({ ...draft, minOrderInr: Number(e.target.value || 0) })}
-                    className="w-full rounded-lg border border-[#792509]/20 bg-[#FFF8EB] px-3 py-2 font-mono"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">Standard Prep Time (Minutes)</span>
-                  <input
-                    type="number"
-                    min={5}
-                    value={draft.prepTimeMinutes}
-                    onChange={(e) =>
-                      setDraft({ ...draft, prepTimeMinutes: Number(e.target.value || 15) })
-                    }
-                    className="w-full rounded-lg border border-[#792509]/20 bg-[#FFF8EB] px-3 py-2 font-mono"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">Max Simultaneous Open Orders</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={draft.maxSimultaneousOrders}
-                    onChange={(e) =>
-                      setDraft({ ...draft, maxSimultaneousOrders: Number(e.target.value || 25) })
-                    }
-                    className="w-full rounded-lg border border-[#792509]/20 bg-[#FFF8EB] px-3 py-2 font-mono"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">Collection Slots (comma-separated)</span>
-                  <input
-                    type="text"
-                    value={draft.collectionSlots.join(', ')}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        collectionSlots: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                    className="w-full rounded-lg border border-[#792509]/20 bg-[#FFF8EB] px-3 py-2"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={draft.onlineOrderingEnabled}
-                    onChange={(e) =>
-                      setDraft({ ...draft, onlineOrderingEnabled: e.target.checked })
-                    }
-                    className="accent-[#C3440C]"
-                  />
-                  <span>Enable direct website ordering</span>
-                </label>
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={draft.autoOrderNotifications}
-                    onChange={(e) =>
-                      setDraft({ ...draft, autoOrderNotifications: e.target.checked })
-                    }
-                    className="accent-[#C3440C]"
-                  />
-                  <span>Auto-send WhatsApp Cloud API order status notifications</span>
-                </label>
-              </div>
-            </div>
-          )}
-
           {/* I. NOTIFICATIONS */}
           {activeSection === 'I' && (
             <div className="space-y-4">
               <h3 className="text-base font-bold text-[#792509]">I. Admin Operational Alerts & Triggers</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {[
-                  { key: 'newOrders', label: 'New customer takeaway orders' },
-                  { key: 'orderCancellations', label: 'Order cancellations' },
                   { key: 'failedWhatsApp', label: 'Failed WhatsApp Cloud API deliveries' },
-                  { key: 'posFailures', label: 'POS order synchronization failures' },
                   { key: 'negativeReviews', label: 'Negative or urgent customer reviews' },
                   { key: 'lowApiQuota', label: 'Low Gemini / free-tier quota warnings' },
                   { key: 'tokenExpiry', label: 'Meta / OAuth token expiry or revocation' },

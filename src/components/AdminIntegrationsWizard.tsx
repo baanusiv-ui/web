@@ -289,7 +289,7 @@ export const AdminIntegrationsWizard: React.FC<WizardProps> = ({
             <p className="text-xs text-[#302019]/80 leading-relaxed">
               Target POS Firebase project: <span className="font-mono font-semibold">paanagam-pos</span>.
               To honor the Free-Tier-First requirement, Firebase Blaze billing is NEVER enabled
-              automatically. Local SQLite handles website orders and CMS data without recurring cost.
+              automatically. Local SQLite stores archived orders and CMS data without recurring cost.
             </p>
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />

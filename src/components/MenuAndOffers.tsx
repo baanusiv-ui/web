@@ -50,6 +50,14 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
 
   const openProductDetail = (item: MenuItem) => setSelectedItem(item);
 
+  const copyOfferCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(current => current === code ? null : current), 1800);
+    } catch { /* Clipboard unavailable; code remains visible. */ }
+  };
+
   const handleShareOffer = async (offer: CouponOffer) => {
     const text =
       lang === 'ta'
@@ -63,9 +71,7 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
         // fallback to clipboard
       }
     }
-    await navigator.clipboard?.writeText(offer.code);
-    setCopiedCode(offer.code);
-    setTimeout(() => setCopiedCode(null), 1800);
+    await copyOfferCode(offer.code);
   };
 
   return (
@@ -310,10 +316,10 @@ export const MenuAndOffers: React.FC<MenuAndOffersProps> = ({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={async () => { await navigator.clipboard.writeText(offer.code); setCopiedCode(offer.code); }}
+                      onClick={() => copyOfferCode(offer.code)}
                       className="flex-1 rounded-lg bg-[#C3440C] py-2 text-xs font-semibold text-white hover:bg-[#792509] transition-colors"
                     >
-                      {lang === 'ta' ? 'குறியீட்டை நகலெடு' : 'Copy Code'}
+                      {copiedCode === offer.code ? (lang === 'ta' ? 'நகலெடுக்கப்பட்டது' : 'Copied') : (lang === 'ta' ? 'குறியீட்டை நகலெடு' : 'Copy Code')}
                     </button>
                     <button
                       type="button"
